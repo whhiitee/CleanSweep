@@ -1,0 +1,27 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\CleanSweep.Core\CleanSweep.Core.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <AssemblyName>CleanSweep</AssemblyName>
+    <RootNamespace>CleanSweep.App</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\cleansweep.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <Product>CleanSweep</Product>
+    <Description>Clean uninstaller for programs, games, and leftover files/registry keys</Description>
+    <Authors>CleanSweep Contributors</Authors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\cleansweep.ico" />
+  </ItemGroup>
+
+</Project>
