@@ -10,6 +10,45 @@
         Background="#FF0F172A"
         Foreground="#FFF8FAFC"
         FontFamily="Segoe UI">
+    <Window.Resources>
+        <Style x:Key="DarkCheckBoxStyle" TargetType="CheckBox">
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="Box"
+                                Width="17"
+                                Height="17"
+                                CornerRadius="5"
+                                Background="#FF162032"
+                                BorderBrush="#FF475569"
+                                BorderThickness="1.5"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center">
+                            <Path x:Name="CheckMark"
+                                  Data="M3.5,8.2 L6.8,11.5 L13.2,4.5"
+                                  Stroke="#FF062E22"
+                                  StrokeThickness="2.2"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Visibility="Collapsed" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="#FF10B981" />
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#FF10B981" />
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="#FF34D399" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <Grid Margin="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -65,7 +104,16 @@
                         </Style>
                     </DataGrid.CellStyle>
                     <DataGrid.Columns>
-                        <DataGridCheckBoxColumn Width="38" Binding="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}" />
+                        <DataGridTemplateColumn Width="40">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <CheckBox Style="{StaticResource DarkCheckBoxStyle}"
+                                              IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                         <DataGridTextColumn x:Name="ColKind" Width="88" IsReadOnly="True" Binding="{Binding KindLabel}" />
                         <DataGridTextColumn x:Name="ColConfidence" Width="92" IsReadOnly="True" Binding="{Binding ConfidenceLabel}" />
                         <DataGridTextColumn x:Name="ColPath" Width="*" IsReadOnly="True" Binding="{Binding Path}" />

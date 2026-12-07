@@ -85,19 +85,42 @@ public sealed class AppDiscoveryService
 
     private static void TryAddStoreItem(JsonElement el, List<InstalledEntry> list)
     {
-        var name = GetStr(el, "Name");
+        var rawName = GetStr(el, "Name");
         var fullName = GetStr(el, "PackageFullName");
-        if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(fullName))
+        if (string.IsNullOrWhiteSpace(rawName) || string.IsNullOrWhiteSpace(fullName))
             return;
 
-        // Clean technical prefix like "Microsoft.WindowsCalculator" -> "WindowsCalculator"
-        var friendly = name;
-        var dotIdx = friendly.IndexOf('.');
-        if (dotIdx > 0 && dotIdx < friendly.Length - 1)
-            friendly = friendly[(dotIdx + 1)..];
+        var installLoc = GetStr(el, "InstallLocation");
+        AppxMetadata manifestMeta = default;
+        if (!string.IsNullOrWhiteSpace(installLoc))
+        {
+            var manifestPath = Path.Combine(installLoc, "AppxManifest.xml");
+            if (File.Exists(manifestPath))
+            {
+                try
+                {
+                    manifestMeta = AppxManifestParser.Parse(File.ReadAllText(manifestPath));
+                }
+                catch { }
+            }
+        }
 
-        var publisherRaw = GetStr(el, "Publisher");
-        var publisher = ExtractCn(publisherRaw);
+        // Clean technical prefix like "Microsoft.WindowsCalculator" -> "WindowsCalculator"
+        var friendly = manifestMeta.DisplayName;
+        if (string.IsNullOrWhiteSpace(friendly))
+        {
+            friendly = rawName;
+            var dotIdx = friendly.IndexOf('.');
+            if (dotIdx > 0 && dotIdx < friendly.Length - 1)
+                friendly = friendly[(dotIdx + 1)..];
+        }
+
+        var publisher = manifestMeta.PublisherDisplayName;
+        if (string.IsNullOrWhiteSpace(publisher))
+            publisher = ExtractCn(GetStr(el, "Publisher"));
+
+        var iconPath = ResolveAppxLogoPath(installLoc, manifestMeta.LogoRelativePath);
+        var isTechnical = AppxManifestParser.IsTechnicalStoreComponent(rawName);
 
         list.Add(new InstalledEntry
         {
@@ -105,12 +128,42 @@ public sealed class AppDiscoveryService
             DisplayName = friendly,
             Publisher = publisher,
             Version = GetStr(el, "Version"),
-            InstallLocation = GetStr(el, "InstallLocation"),
+            InstallLocation = installLoc,
             UninstallString = fullName,
+            DisplayIconPath = iconPath ?? string.Empty,
             AppId = fullName,
+            IsSystemComponent = isTechnical,
             Source = AppSource.MicrosoftStore,
-            Category = AppCategory.StoreApp
+            Category = isTechnical ? AppCategory.SystemComponent : AppCategory.StoreApp
         });
+    }
+
+    private static string? ResolveAppxLogoPath(string? installLocation, string? relativeLogo)
+    {
+        if (string.IsNullOrWhiteSpace(installLocation) || string.IsNullOrWhiteSpace(relativeLogo))
+            return null;
+
+        var direct = Path.Combine(installLocation, relativeLogo);
+        if (File.Exists(direct))
+            return direct;
+
+        var dir = Path.GetDirectoryName(direct);
+        var stem = Path.GetFileNameWithoutExtension(direct);
+        var ext = Path.GetExtension(direct);
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+            return null;
+
+        try
+        {
+            return Directory.EnumerateFiles(dir, $"{stem}*{ext}")
+                .OrderBy(f => f.Contains("contrast", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
+                .ThenBy(f => f.Length)
+                .FirstOrDefault();
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static void ReadUninstallHive(
@@ -155,8 +208,9 @@ public sealed class AppDiscoveryService
                     if (steamById.TryGetValue(appId, out var existingSteam))
                     {
                         existingSteam.RegistryKeyPath = $@"{hivePrefix}\{viewPath}\{subKeyName}";
-                        if (string.IsNullOrWhiteSpace(existingSteam.DisplayIconPath))
-                            existingSteam.DisplayIconPath = sub.GetValue("DisplayIcon")?.ToString()?.Trim() ?? string.Empty;
+                        var regIcon = sub.GetValue("DisplayIcon")?.ToString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(regIcon))
+                            existingSteam.DisplayIconPath = regIcon;
                         continue;
                     }
                 }
@@ -179,6 +233,12 @@ public sealed class AppDiscoveryService
                             uninstallString.Contains("msiexec", StringComparison.OrdinalIgnoreCase);
 
                 var isSteamUrl = uninstallString.StartsWith("steam://", StringComparison.OrdinalIgnoreCase);
+                var displayIcon = sub.GetValue("DisplayIcon")?.ToString()?.Trim() ?? string.Empty;
+                var installLocation = sub.GetValue("InstallLocation")?.ToString()?.Trim() ?? string.Empty;
+
+                // Fallback: infer install folder from DisplayIcon or UninstallString executable when Registry omits InstallLocation
+                if (string.IsNullOrWhiteSpace(installLocation))
+                    installLocation = InferInstallFolder(displayIcon, uninstallString);
 
                 results.Add(new InstalledEntry
                 {
@@ -188,11 +248,11 @@ public sealed class AppDiscoveryService
                     Version = sub.GetValue("DisplayVersion")?.ToString()?.Trim() ?? string.Empty,
                     InstallDate = FormatInstallDate(sub.GetValue("InstallDate")?.ToString()),
                     EstimatedSizeBytes = sizeBytes,
-                    InstallLocation = sub.GetValue("InstallLocation")?.ToString()?.Trim() ?? string.Empty,
+                    InstallLocation = installLocation,
                     UninstallString = uninstallString,
                     QuietUninstallString = quietString,
                     RegistryKeyPath = fullRegPath,
-                    DisplayIconPath = sub.GetValue("DisplayIcon")?.ToString()?.Trim() ?? string.Empty,
+                    DisplayIconPath = displayIcon,
                     Is64Bit = is64Bit,
                     IsSystemComponent = isSystem,
                     Source = isSteamUrl ? AppSource.Steam : (isMsi ? AppSource.Msi : AppSource.Win32Registry),
@@ -204,6 +264,30 @@ public sealed class AppDiscoveryService
         {
             // Skip inaccessible hives
         }
+    }
+
+    private static string InferInstallFolder(string displayIcon, string uninstallString)
+    {
+        if (!string.IsNullOrWhiteSpace(displayIcon))
+        {
+            var iconPath = displayIcon.Trim().Trim('"');
+            var commaIdx = iconPath.LastIndexOf(',');
+            if (commaIdx > 0)
+                iconPath = iconPath[..commaIdx].Trim().Trim('"');
+
+            if (File.Exists(iconPath))
+                return Path.GetDirectoryName(iconPath) ?? string.Empty;
+        }
+
+        var parsed = UninstallCommandParser.Parse(uninstallString);
+        if (!string.IsNullOrWhiteSpace(parsed.FileName) &&
+            !parsed.FileName.Contains("msiexec", StringComparison.OrdinalIgnoreCase) &&
+            File.Exists(parsed.FileName))
+        {
+            return Path.GetDirectoryName(parsed.FileName) ?? string.Empty;
+        }
+
+        return string.Empty;
     }
 
     private static IEnumerable<InstalledEntry> DiscoverSteamGames()
@@ -221,6 +305,8 @@ public sealed class AppDiscoveryService
         var defaultSteam = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam");
         if (Directory.Exists(defaultSteam))
             steamRoots.Add(defaultSteam);
+
+        var primarySteamRoot = steamRoots.FirstOrDefault() ?? defaultSteam;
 
         var libraries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var root in steamRoots)
@@ -254,13 +340,44 @@ public sealed class AppDiscoveryService
                     var content = File.ReadAllText(acfFile);
                     var entry = GameManifestParser.ParseSteamAppManifest(content, lib);
                     if (entry is not null && seenAppIds.Add(entry.AppId))
+                    {
+                        var cachedIcon = FindSteamCachedIcon(primarySteamRoot, entry.AppId);
+                        if (!string.IsNullOrWhiteSpace(cachedIcon))
+                            entry.DisplayIconPath = cachedIcon;
+
                         games.Add(entry);
+                    }
                 }
             }
             catch { }
         }
 
         return games;
+    }
+
+    private static string? FindSteamCachedIcon(string steamRoot, string appId)
+    {
+        var cacheRoot = Path.Combine(steamRoot, "appcache", "librarycache");
+        if (!Directory.Exists(cacheRoot))
+            return null;
+
+        var flatIcon = Path.Combine(cacheRoot, $"{appId}_icon.jpg");
+        if (File.Exists(flatIcon))
+            return flatIcon;
+
+        var subDir = Path.Combine(cacheRoot, appId);
+        if (Directory.Exists(subDir))
+        {
+            try
+            {
+                return Directory.EnumerateFiles(subDir, "*.jpg")
+                    .OrderBy(f => new FileInfo(f).Length)
+                    .FirstOrDefault();
+            }
+            catch { }
+        }
+
+        return null;
     }
 
     private static IEnumerable<InstalledEntry> DiscoverEpicGames()

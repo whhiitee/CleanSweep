@@ -14,7 +14,7 @@
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\cleansweep.ico</ApplicationIcon>
-    <Version>1.0.0</Version>
+    <Version>1.0.1</Version>
     <Product>CleanSweep</Product>
     <Description>Clean uninstaller for programs, games, and leftover files/registry keys</Description>
     <Authors>CleanSweep Contributors</Authors>
